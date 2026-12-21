@@ -8,8 +8,9 @@
 #   (docker buildx build --build-context config=image ...).
 #
 # The build stage is upstream's Dockerfile (release branch) unchanged apart
-# from the explicit registry prefix. It runs once on the build platform
-# because the output is static files, so arm64 costs no emulation.
+# from the explicit registry prefix and a step that drops the source maps.
+# It runs once on the build platform because the output is static files, so
+# arm64 costs no emulation.
 
 # Runtime base image, declared once for both the runtime FROM and its
 # base-image label. Renovate expands ARG values used in FROM and updates this
@@ -37,6 +38,11 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
 ARG NODE_ENV=production
 
 RUN npm_config_target_arch=${TARGETARCH} pnpm build:app:docker
+
+# Not in upstream's Dockerfile: drop the source maps, about 45% of the build
+# output (17.4 of 38.9 MB on 2026-12-21). Browsers only fetch them with dev
+# tools open, and the service worker does not precache any.
+RUN find excalidraw-app/build -type f -name '*.map' -delete
 
 # Runtime: Docker Hardened Image nginx, stable line on Alpine (upstream uses
 # nginx:stable-alpine-slim). Runs as UID 65532 and has no package manager, but
