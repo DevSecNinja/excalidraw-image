@@ -172,8 +172,8 @@ jobs:
               echo '```'
           } >>"${GITHUB_STEP_SUMMARY}"
 
+      # Pull requests upload it too, for the publish dry run below.
       - name: Upload image archive
-        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: excalidraw-oci
@@ -209,18 +209,54 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Only .mise.toml, so mise can install the pinned crane. This job still
+      # never runs repository or upstream code beyond that tool.
+      - name: Check out the tool pins
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .mise.toml
+          sparse-checkout-cone-mode: false
+
+      - name: Install crane
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          # Only crane, pinned in .mise.toml. No cache in a job that holds
+          # packages: write.
+          install_args: aqua:google/go-containerregistry
+          cache: false
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.12.3
+
+      # crane writes every manifest byte for byte and, on failure, prints the
+      # registry's own error response without debug output, so no token ends
+      # up in this public log. In the first publish (run 50782495696) GHCR
+      # rejected the index PUT and skopeo reported only its conversion
+      # fallback; the same push with a personal token succeeded, so the push
+      # is retried a few times before failing with the registry's response.
       # The tag combines the upstream commit with this repository's commit, so a
       # base-image rebuild of the same upstream commit gets its own tag.
       - name: Push by digest
         id: push
         env:
           ARCHIVE: ${{ runner.temp }}/excalidraw.oci.tar
+          LAYOUT: ${{ runner.temp }}/layout
         run: |
-          digest="$(tar -xOf "${ARCHIVE}" index.json | jq -r '.manifests[0].digest')"
+          mkdir -p "${LAYOUT}"
+          tar -xf "${ARCHIVE}" -C "${LAYOUT}"
+          digest="$(jq -r '.manifests[0].digest' "${LAYOUT}/index.json")"
           tag="${EXCALIDRAW_REF:0:12}-${GITHUB_SHA:0:12}"
-          skopeo copy --all --preserve-digests \
-              "oci-archive:${ARCHIVE}" "docker://${IMAGE}:${tag}"
-          pushed="sha256:$(skopeo inspect --raw "docker://${IMAGE}:${tag}" | sha256sum | cut -d' ' -f1)"
+          for attempt in 1 2 3; do
+              if crane push "${LAYOUT}" "${IMAGE}:${tag}"; then
+                  break
+              fi
+              if [[ "${attempt}" -eq 3 ]]; then
+                  echo "::error::crane push failed 3 times; the registry's response is in the log above"
+                  exit 1
+              fi
+              sleep $((attempt * 15))
+          done
+          pushed="$(crane digest "${IMAGE}:${tag}")"
           if [[ "${pushed}" != "${digest}" ]]; then
               echo "::error::Registry digest ${pushed} differs from the built index ${digest}"
               exit 1
@@ -245,11 +281,11 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           date_tag="$(date -u +%Y.%m.%d)"
-          if out="$(skopeo inspect --raw "docker://${IMAGE}:${date_tag}" 2>&1)"; then
+          if out="$(crane digest "${IMAGE}:${date_tag}" 2>&1)"; then
               echo "::warning::${IMAGE}:${date_tag} already exists; it is not moved. This build is ${IMAGE}@${DIGEST}."
               echo "tag=" >>"${GITHUB_OUTPUT}"
           elif grep -qi 'manifest unknown' <<<"${out}"; then
-              skopeo copy --all --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:${date_tag}"
+              crane tag "${IMAGE}@${DIGEST}" "${date_tag}"
               echo "tag=${date_tag}" >>"${GITHUB_OUTPUT}"
           else
               # Any other error could hide an existing tag; never risk moving it.
@@ -260,7 +296,7 @@ jobs:
       - name: Move latest
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: skopeo copy --all --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:latest"
+        run: crane tag "${IMAGE}@${DIGEST}" latest
 
       - name: Summary
         env:
@@ -280,3 +316,77 @@ jobs:
               fi
               echo "- Verify: \`gh attestation verify oci://${IMAGE}@${DIGEST} --owner DevSecNinja\`"
           } >>"${GITHUB_STEP_SUMMARY}"
+
+  # Pull requests: the Publish job's steps in the Publish job's environment
+  # (the image archive plus .mise.toml only), pushing to a throwaway local
+  # registry instead of GHCR. A gap in Publish's setup fails here before
+  # merge. The local registry is more lenient than GHCR, so this does not
+  # prove GHCR accepts the push.
+  publish-dry-run:
+    name: Publish dry run
+    if: github.event_name == 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      registry:
+        image: docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+        ports:
+          - 5000:5000
+    env:
+      IMAGE: localhost:5000/excalidraw
+    steps:
+      - name: Harden runner
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
+
+      - name: Download image archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: excalidraw-oci
+          path: ${{ runner.temp }}
+
+      - name: Check out the tool pins
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .mise.toml
+          sparse-checkout-cone-mode: false
+
+      - name: Install crane
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: aqua:google/go-containerregistry
+          cache: false
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.12.3
+
+      - name: Push by digest, then tag
+        env:
+          ARCHIVE: ${{ runner.temp }}/excalidraw.oci.tar
+          LAYOUT: ${{ runner.temp }}/layout
+        run: |-
+          mkdir -p "${LAYOUT}"
+          tar -xf "${ARCHIVE}" -C "${LAYOUT}"
+          digest="$(jq -r '.manifests[0].digest' "${LAYOUT}/index.json")"
+          tag="${EXCALIDRAW_REF:0:12}-${GITHUB_SHA:0:12}"
+          crane push "${LAYOUT}" "${IMAGE}:${tag}"
+          pushed="$(crane digest "${IMAGE}:${tag}")"
+          date_tag="$(date -u +%Y.%m.%d)"
+          out="$(crane digest "${IMAGE}:${date_tag}" 2>&1)" || true
+          grep -qi 'manifest unknown' <<<"${out}"
+          crane tag "${IMAGE}@${digest}" "${date_tag}"
+          crane tag "${IMAGE}@${digest}" latest
+          for ref in "${tag}" "${date_tag}" latest; do
+              got="$(crane digest "${IMAGE}:${ref}")"
+              if [[ "${got}" != "${digest}" ]]; then
+                  echo "::error::${ref} is ${got}, expected the built index ${digest}"
+                  exit 1
+              fi
+          done
+          if [[ "${pushed}" != "${digest}" ]]; then
+              echo "::error::Registry digest ${pushed} differs from the built index ${digest}"
+              exit 1
+          fi
+          echo "Dry run kept the index digest ${digest} for ${tag}, ${date_tag} and latest"
