@@ -48,8 +48,6 @@
       // in one weekly PR so there is at most one rebuild a week. It merges on
       // its own once the build and Trivy gate pass; the shared rules keep
       // majors (such as a new year in the upstream version) on manual merge.
-      // platformAutomerge is off because this repository has no branch
-      // protection, so Renovate itself waits for the checks before merging.
       description: "Take build inputs without a soak, in one weekly PR that merges after the gate",
       matchDatasources: ["docker", "custom.excalidraw-release"],
       minimumReleaseAge: "0",
@@ -57,9 +55,9 @@
       groupName: "build inputs",
       groupSlug: "build-inputs",
       schedule: ["* 0-7 * * 6"],
-      platformAutomerge: false,
       rebaseWhen: "auto",
-    },    {
+    },
+    {
       // Same reason as in DevSecNinja/truenas-apps: DHI prunes superseded
       // tags, and with rangeStrategy "pin" the image would silently drop off
       // the dashboard once its pinned tag is gone (truenas-apps#634).
@@ -93,6 +91,18 @@
       matchPackageNames: ["docker.io/library/node"],
       matchUpdateTypes: ["major"],
       enabled: false,
+    },
+    {
+      // Last, so it applies to every update, including the shared rules for
+      // GitHub Actions and mise tools. This repository has no branch
+      // protection, so GitHub's native automerge and Renovate's direct branch
+      // merge would not wait for Build and scan. Renovate merges only PRs, and
+      // only once their checks are green; a PR without checks never merges on
+      // its own.
+      description: "Automerge only through PRs whose checks Renovate has seen pass",
+      matchPackageNames: ["*"],
+      platformAutomerge: false,
+      automergeType: "pr",
     },
   ],
 }
