@@ -68,7 +68,7 @@ Alpine 3.23 was chosen over the Debian 13 variant (twice the size, 42 unfixed fi
 2. **Build and scan.** This job runs upstream code and has only `contents: read`. It builds `linux/amd64` and `linux/arm64` with an SBOM and `mode=max` provenance into an OCI archive. Trivy fails the run on any fixable HIGH or CRITICAL finding in either platform. A report-only Trivy scan of upstream's `pnpm-lock.yaml` goes to the job summary, because image scans can't see npm packages inside the bundled JavaScript.
 3. **Publish** (`main` only). This job never runs upstream code. It pushes the archive by digest as `<upstream-sha12>-<repo-sha12>`, checks the registry digest and attests build provenance. It then adds the release tag `YYYY.MM.DD` (UTC) and moves `latest`. An existing date tag is never moved: a second build on the same day keeps only its sha tag and `latest`. Publishing uses `crane push`, not `skopeo copy --preserve-digests`: with the workflow token, GHCR rejected the image index and skopeo hid its error ([#8](https://github.com/DevSecNinja/excalidraw-image/issues/8), [#9](https://github.com/DevSecNinja/excalidraw-image/pull/9)).
 
-Pull requests run steps 1 and 2, then a Publish dry run that mirrors step 3 exactly against a throwaway local registry; keep the two jobs in sync. Secrets are never available to pull requests from forks.
+Pull requests run steps 1 and 2, then a Publish dry run that runs step 3's setup and crane push, digest check and tag commands against a throwaway local registry; keep that shared part in sync with Publish. It skips GHCR login, attestation, push retries and the existing-date-tag path. Secrets are never available to pull requests from forks.
 
 Verify an image:
 

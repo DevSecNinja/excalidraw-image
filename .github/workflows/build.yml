@@ -325,13 +325,15 @@ jobs:
               echo "- Verify: \`gh attestation verify oci://${IMAGE}@${DIGEST} --owner DevSecNinja\`"
           } >>"${GITHUB_STEP_SUMMARY}"
 
-  # Pull requests: mirrors the Publish job exactly, in the same environment
-  # (the image archive plus .mise.toml only, no full checkout) and with the
-  # same crane commands, pushing to a throwaway local registry instead of
-  # GHCR. Keep it in sync with Publish: a change to one belongs in both, or a
-  # gap in Publish (such as the missing .mise.toml caught in #9) reaches main
-  # untested. The local registry is more lenient than GHCR, so this does not
-  # prove GHCR accepts the push.
+  # Pull requests: runs Publish's setup in the same environment (the image
+  # archive plus .mise.toml only, no full checkout) and the same crane push,
+  # digest check and tag commands, against a throwaway local registry instead
+  # of GHCR. Keep that shared part in sync with Publish: a change to one
+  # belongs in both, or a gap in Publish (such as the missing .mise.toml
+  # caught in #9) reaches main untested. It does not cover GHCR login,
+  # provenance attestation, the push retries or an existing date tag, and the
+  # local registry is more lenient than GHCR, so it does not prove GHCR
+  # accepts the push.
   publish-dry-run:
     name: Publish dry run
     if: github.event_name == 'pull_request'
