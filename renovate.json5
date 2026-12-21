@@ -1,0 +1,94 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    ":dependencyDashboard",
+    ":semanticCommits",
+    "github>DevSecNinja/.github//.renovate/autoMerge.json5",
+    "github>DevSecNinja/.github//.renovate/base.json5",
+    "github>DevSecNinja/.github//.renovate/customManagers.json5",
+    "github>DevSecNinja/.github//.renovate/groups.json5",
+    "github>DevSecNinja/.github//.renovate/labels.json5",
+    "github>DevSecNinja/.github//.renovate/packageRules.json5",
+    "github>DevSecNinja/.github//.renovate/semanticCommits.json5",
+  ],
+  // Commits on upstream's release branch, newest first, with their committer
+  // dates. git-refs returns no timestamps, so it cannot soak. Each commit
+  // becomes a release whose version is its UTC committer time
+  // (YYYY.MMDD.HHMMSS, leading zeros dropped so it stays valid semver) and
+  // whose digest is the commit SHA. The 100 newest commits cover months of
+  // upstream activity, well past the 14-day soak.
+  customDatasources: {
+    "excalidraw-release": {
+      defaultRegistryUrlTemplate: "https://api.github.com/repos/excalidraw/excalidraw/commits?sha=release&per_page=100",
+      transformTemplates: [
+        '{"releases": [$map($, function($c) { {"version": $substring($c.commit.committer.date, 0, 4) & "." & $string($number($substring($c.commit.committer.date, 5, 2) & $substring($c.commit.committer.date, 8, 2))) & "." & $string($number($substring($c.commit.committer.date, 11, 2) & $substring($c.commit.committer.date, 14, 2) & $substring($c.commit.committer.date, 17, 2))), "releaseTimestamp": $c.commit.committer.date, "digest": $c.sha} })]}',
+      ],
+    },
+  },
+  customManagers: [
+    {
+      customType: "regex",
+      description: "Track the upstream Excalidraw commit built by this repository",
+      managerFilePatterns: ["/^\\.github/workflows/build\\.yml$/"],
+      matchStrings: [
+        "#[ \\t]*renovate:[ \\t]*datasource=(?<datasource>custom\\.excalidraw-release)[ \\t]+depName=(?<depName>\\S+)[ \\t]+versioning=(?<versioning>\\S+)[ \\t]*\\r?\\n[ \\t]*EXCALIDRAW_VERSION:[ \\t]*(?<currentValue>\\S+)[ \\t]*\\r?\\n[ \\t]*EXCALIDRAW_REF:[ \\t]*(?<currentDigest>[a-f0-9]{40})[ \\t]*(?:\\r?\\n|$)",
+      ],
+      datasourceTemplate: "{{{datasource}}}",
+      versioningTemplate: "{{{versioning}}}",
+    },
+  ],
+  packageRules: [
+    {
+      // The 14-day soak applies to the upstream commit's own age: Renovate
+      // only proposes the newest release commit whose committer date is at
+      // least 14 days old (internalChecksFilter strict holds younger ones back
+      // instead of opening a PR). A missing timestamp blocks the update rather
+      // than skipping the soak. The owner reviews every bump.
+      description: "Soak upstream Excalidraw commits for 14 days by commit age, then review",
+      matchDatasources: ["custom.excalidraw-release"],
+      minimumReleaseAge: "14 days",
+      minimumReleaseAgeBehaviour: "timestamp-required",
+      internalChecksFilter: "strict",
+      automerge: false,
+      groupName: null,
+      addLabels: ["merge: manual"],
+    },
+    {
+      // Same reason as in DevSecNinja/truenas-apps: DHI prunes superseded
+      // tags, and with rangeStrategy "pin" the image would silently drop off
+      // the dashboard once its pinned tag is gone (truenas-apps#634).
+      description: "Keep dhi.io images tracked after DHI prunes their pinned tag",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["dhi.io/**"],
+      rangeStrategy: "replace",
+    },
+    {
+      // nginx even minors are the stable line (upstream uses nginx:stable);
+      // odd minors are mainline. Docker versioning keeps the alpine3.23
+      // suffix; move to a newer Alpine by hand once Trivy detects its OS.
+      description: "Keep the runtime on the nginx stable line",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["dhi.io/nginx"],
+      allowedVersions: "/^1\\.\\d*[02468]\\.\\d+-alpine3\\.\\d+$/",
+    },
+    {
+      // Upstream pins the build stage to the floating `node:24` tag with a
+      // digest. Follow its patch releases by digest; a Node major is an
+      // upstream decision and arrives with an upstream Dockerfile change.
+      description: "Follow node:24 by digest and leave Node majors to upstream",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["docker.io/library/node"],
+      matchUpdateTypes: ["digest"],
+      enabled: true,
+    },
+    {
+      description: "Leave Node majors to upstream",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["docker.io/library/node"],
+      matchUpdateTypes: ["major"],
+      enabled: false,
+    },
+  ],
+}
