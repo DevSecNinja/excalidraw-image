@@ -54,6 +54,12 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    # Throwaway registry for the publish dry run below.
+    services:
+      registry:
+        image: docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+        ports:
+          - 5000:5000
     steps:
       - name: Harden runner
         uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
@@ -117,13 +123,13 @@ jobs:
             index:org.opencontainers.image.licenses=MIT
           outputs: type=oci,dest=${{ runner.temp }}/excalidraw.oci.tar
 
-      - name: Install Trivy
+      - name: Install Trivy and crane
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          # Only Trivy, pinned in .mise.toml. No cache: this job builds the
-          # published artifact, so it must not restore anything another
-          # workflow run could have written.
-          install_args: trivy
+          # Only Trivy and crane, pinned in .mise.toml. No cache: this job
+          # builds the published artifact, so it must not restore anything
+          # another workflow run could have written.
+          install_args: trivy aqua:google/go-containerregistry
           cache: false
           # renovate: datasource=github-releases depName=jdx/mise
           version: 2026.12.3
@@ -172,6 +178,29 @@ jobs:
               echo '```'
           } >>"${GITHUB_STEP_SUMMARY}"
 
+      # Regression guard for the publish path: push the archive exactly as the
+      # Publish job does, then tag it the same way, to a throwaway local
+      # registry. A local registry is more lenient than GHCR, so this proves
+      # the archive and the commands, not GHCR's acceptance.
+      - name: Dry-run the publish to a local registry
+        env:
+          ARCHIVE: ${{ runner.temp }}/excalidraw.oci.tar
+          LAYOUT: ${{ runner.temp }}/dry-run-layout
+          LOCAL_IMAGE: localhost:5000/excalidraw
+        run: |
+          mkdir -p "${LAYOUT}"
+          tar -xf "${ARCHIVE}" -C "${LAYOUT}"
+          digest="$(jq -r '.manifests[0].digest' "${LAYOUT}/index.json")"
+          crane push --insecure "${LAYOUT}" "${LOCAL_IMAGE}:dry-run"
+          pushed="$(crane digest --insecure "${LOCAL_IMAGE}:dry-run")"
+          crane tag --insecure "${LOCAL_IMAGE}@${digest}" dry-run-tag
+          tagged="$(crane digest --insecure "${LOCAL_IMAGE}:dry-run-tag")"
+          if [[ "${pushed}" != "${digest}" || "${tagged}" != "${digest}" ]]; then
+              echo "::error::Dry run changed the index digest: built ${digest}, pushed ${pushed}, tagged ${tagged}"
+              exit 1
+          fi
+          echo "Dry run kept the index digest ${digest}"
+
       - name: Upload image archive
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -209,18 +238,45 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Install crane
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          # Only crane, pinned in .mise.toml. No cache in a job that holds
+          # packages: write.
+          install_args: aqua:google/go-containerregistry
+          cache: false
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.12.3
+
+      # crane writes every manifest byte for byte and, on failure, prints the
+      # registry's own error response without debug output, so no token ends
+      # up in this public log. In the first publish (run 50782495696) GHCR
+      # rejected the index PUT and skopeo reported only its conversion
+      # fallback; the same push with a personal token succeeded, so the push
+      # is retried a few times before failing with the registry's response.
       # The tag combines the upstream commit with this repository's commit, so a
       # base-image rebuild of the same upstream commit gets its own tag.
       - name: Push by digest
         id: push
         env:
           ARCHIVE: ${{ runner.temp }}/excalidraw.oci.tar
+          LAYOUT: ${{ runner.temp }}/layout
         run: |
-          digest="$(tar -xOf "${ARCHIVE}" index.json | jq -r '.manifests[0].digest')"
+          mkdir -p "${LAYOUT}"
+          tar -xf "${ARCHIVE}" -C "${LAYOUT}"
+          digest="$(jq -r '.manifests[0].digest' "${LAYOUT}/index.json")"
           tag="${EXCALIDRAW_REF:0:12}-${GITHUB_SHA:0:12}"
-          skopeo copy --all --preserve-digests \
-              "oci-archive:${ARCHIVE}" "docker://${IMAGE}:${tag}"
-          pushed="sha256:$(skopeo inspect --raw "docker://${IMAGE}:${tag}" | sha256sum | cut -d' ' -f1)"
+          for attempt in 1 2 3; do
+              if crane push "${LAYOUT}" "${IMAGE}:${tag}"; then
+                  break
+              fi
+              if [[ "${attempt}" -eq 3 ]]; then
+                  echo "::error::crane push failed 3 times; the registry's response is in the log above"
+                  exit 1
+              fi
+              sleep $((attempt * 15))
+          done
+          pushed="$(crane digest "${IMAGE}:${tag}")"
           if [[ "${pushed}" != "${digest}" ]]; then
               echo "::error::Registry digest ${pushed} differs from the built index ${digest}"
               exit 1
@@ -245,11 +301,11 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           date_tag="$(date -u +%Y.%m.%d)"
-          if out="$(skopeo inspect --raw "docker://${IMAGE}:${date_tag}" 2>&1)"; then
+          if out="$(crane digest "${IMAGE}:${date_tag}" 2>&1)"; then
               echo "::warning::${IMAGE}:${date_tag} already exists; it is not moved. This build is ${IMAGE}@${DIGEST}."
               echo "tag=" >>"${GITHUB_OUTPUT}"
           elif grep -qi 'manifest unknown' <<<"${out}"; then
-              skopeo copy --all --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:${date_tag}"
+              crane tag "${IMAGE}@${DIGEST}" "${date_tag}"
               echo "tag=${date_tag}" >>"${GITHUB_OUTPUT}"
           else
               # Any other error could hide an existing tag; never risk moving it.
@@ -260,7 +316,7 @@ jobs:
       - name: Move latest
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: skopeo copy --all --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:latest"
+        run: crane tag "${IMAGE}@${DIGEST}" latest
 
       - name: Summary
         env:
