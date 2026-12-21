@@ -35,9 +35,9 @@ concurrency:
 permissions: {}
 
 env:
-  # Upstream commit to build, from upstream's `release` branch. Renovate
-  # proposes the newest release commit that is at least 14 days old (by
-  # committer date) and the owner merges it (renovate.json5). The version is
+  # Upstream commit to build, from upstream's `release` branch. Renovate moves
+  # it to the newest release commit in the weekly build-inputs PR, without a
+  # soak (renovate.json5); consumers soak the published digest. The version is
   # that commit's UTC committer time; keep the three lines together. The marker
   # and key differ from the shared `# renovate:` / `*_VERSION:` pattern on purpose,
   # so only the manager that updates both the release and the SHA matches.
@@ -235,6 +235,28 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
+      # Release tag YYYY.MM.DD (UTC) for consumers that soak by tag age, such as
+      # DevSecNinja/image-release-ledger, which records when each tag was first
+      # seen. An existing date tag never moves: a second build on the same day
+      # keeps only its sha tag and `latest`, and the summary says so.
+      - name: Add date tag
+        id: date
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          date_tag="$(date -u +%Y.%m.%d)"
+          if out="$(skopeo inspect --raw "docker://${IMAGE}:${date_tag}" 2>&1)"; then
+              echo "::warning::${IMAGE}:${date_tag} already exists; it is not moved. This build is ${IMAGE}@${DIGEST}."
+              echo "tag=" >>"${GITHUB_OUTPUT}"
+          elif grep -qi 'manifest unknown' <<<"${out}"; then
+              skopeo copy --all --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:${date_tag}"
+              echo "tag=${date_tag}" >>"${GITHUB_OUTPUT}"
+          else
+              # Any other error could hide an existing tag; never risk moving it.
+              echo "::error::Could not check ${IMAGE}:${date_tag}: ${out}"
+              exit 1
+          fi
+
       - name: Move latest
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
@@ -244,11 +266,17 @@ jobs:
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
           TAG: ${{ steps.push.outputs.tag }}
+          DATE_TAG: ${{ steps.date.outputs.tag }}
         run: |-
           {
               echo "### Published"
               echo
               echo "- Upstream: https://github.com/excalidraw/excalidraw/commit/${EXCALIDRAW_REF}"
               echo "- Image: \`${IMAGE}:${TAG}@${DIGEST}\` (also \`latest\`)"
+              if [[ -n "${DATE_TAG}" ]]; then
+                  echo "- Release tag: \`${IMAGE}:${DATE_TAG}@${DIGEST}\`"
+              else
+                  echo "- Release tag: none, today's date tag already existed and was not moved"
+              fi
               echo "- Verify: \`gh attestation verify oci://${IMAGE}@${DIGEST} --owner DevSecNinja\`"
           } >>"${GITHUB_STEP_SUMMARY}"
