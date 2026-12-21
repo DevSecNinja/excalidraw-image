@@ -1,5 +1,8 @@
+# crane (aqua:google/go-containerregistry), git-cliff and Trivy are used by
+# .github/workflows/build.yml.
 [tools]
 actionlint = "1.7.12"
 "aqua:google/go-containerregistry" = "0.22.1"
+git-cliff = "2.14.2"
 trivy = "0.77.0"
 zizmor = "1.33.1"

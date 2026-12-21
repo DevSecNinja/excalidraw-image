@@ -42,20 +42,40 @@
   ],
   packageRules: [
     {
-      // This repository does not soak: consumers soak the published digest
-      // (truenas-apps holds each new digest 14 days). Build inputs (the
+      // This repository does not soak: consumers soak the published release
+      // (truenas-apps holds each new release 14 days). Build inputs (the
       // upstream commit, node:24, dhi.io/nginx) are taken without waiting,
-      // in one weekly PR so there is at most one rebuild a week. It merges on
-      // its own once the build and Trivy gate pass; the shared rules keep
-      // majors (such as a new year in the upstream version) on manual merge.
-      description: "Take build inputs without a soak, in one weekly PR that merges after the gate",
+      // weekly, so there is at most one rebuild a week. Each PR merges on its
+      // own once the build and Trivy gate pass; the shared rules keep majors
+      // (such as a new year in the upstream version) on manual merge.
+      description: "Take build inputs without a soak, weekly, merging after the gate",
       matchDatasources: ["docker", "custom.excalidraw-release"],
       minimumReleaseAge: "0",
       additionalBranchPrefix: "",
-      groupName: "build inputs",
-      groupSlug: "build-inputs",
       schedule: ["* 0-7 * * 6"],
       rebaseWhen: "auto",
+    },
+    {
+      // Release Please derives the next version from these commit types: an
+      // upstream Excalidraw bump changes the app, so it is a feature and a
+      // minor release. Its own PR keeps the type separate from rebuild-only
+      // inputs.
+      description: "Upstream Excalidraw bumps are feat(deps) commits, so minor releases",
+      matchDatasources: ["custom.excalidraw-release"],
+      groupName: "excalidraw release",
+      groupSlug: "excalidraw-release",
+      semanticCommitType: "feat",
+      semanticCommitScope: "deps",
+    },
+    {
+      // Base image and build-stage updates only rebuild the same app, so they
+      // are fixes and patch releases.
+      description: "Image build inputs are fix(deps) commits, so patch releases",
+      matchDatasources: ["docker"],
+      groupName: "build inputs",
+      groupSlug: "build-inputs",
+      semanticCommitType: "fix",
+      semanticCommitScope: "deps",
     },
     {
       // Same reason as in DevSecNinja/truenas-apps: DHI prunes superseded
