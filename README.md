@@ -108,6 +108,15 @@ docker buildx build --build-context config=image -f Dockerfile -t excalidraw:loc
 
 With Podman, run `podman build` with the same arguments.
 
-## License
+## Licensing
 
-The build stage in the `Dockerfile` follows excalidraw/excalidraw's Dockerfile, Copyright (c) 2020 Excalidraw, MIT License.
+This repository's own files (the `Dockerfile`, workflows and configuration) are licensed under the [MIT License](LICENSE). The build stage in the `Dockerfile` follows excalidraw/excalidraw's Dockerfile, Copyright (c) 2020 Excalidraw, MIT License.
+
+The published image combines software under several licenses:
+
+- **Excalidraw**: [MIT](https://github.com/excalidraw/excalidraw/blob/release/LICENSE)
+- **nginx**: [BSD-2-Clause](https://nginx.org/LICENSE)
+- **Docker Hardened Images base `dhi.io/nginx`**: the image definitions are [Apache-2.0](https://github.com/docker-hardened-images/catalog/blob/main/LICENSE.txt)
+- **Alpine packages in the base**, such as BusyBox and musl: their own upstream licenses, listed in each image's SBOM
+
+The image label `org.opencontainers.image.licenses` is `MIT AND Apache-2.0 AND BSD-2-Clause`. It names the main components only. The SBOM lists the licenses of the packages it detects, including BusyBox (GPL-2.0), but not the npm packages bundled into Excalidraw's JavaScript: those keep the licenses each package declares in upstream's dependency tree (`pnpm-lock.yaml`). The license notices in the base layers are kept unchanged. Using these names implies no endorsement by Docker or Excalidraw.
