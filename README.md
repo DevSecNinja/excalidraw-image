@@ -15,10 +15,43 @@ Owner decisions, 2026-12-20:
 
 > "Lets do a small builder repo indeed. Can we keep this minimal and easy to maintain? It will just be temporary until the GH issue is resolved."
 
+## Using the image
+
+[`compose.yaml`](compose.yaml) is a minimal, working example:
+
+```yaml
+services:
+  excalidraw:
+    image: ghcr.io/devsecninja/excalidraw:latest # or pin @sha256:<digest>
+    ports:
+      - "8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+```
+
+- **Port 8080**, not upstream's 80: nginx runs unprivileged.
+- **Non-root UID 65532.** Don't set `user: root`; the image needs no capabilities.
+- **No volumes or environment variables.** Drawings live in the browser. `/tmp` is the only writable path.
+- **Health check built in** (`wget` on `http://127.0.0.1:8080/`), so `docker compose up --wait` works without a `healthcheck:` block.
+- **Platforms:** `linux/amd64` and `linux/arm64`.
+- **Not soaked.** New builds are published without waiting; apply your own soak before deploying (see [Updates (no soak)](#updates-no-soak)). Pin a `YYYY.MM.DD` release tag with its digest rather than `latest`.
+- **Verify before pinning** a digest:
+
+  ```sh
+  gh attestation verify oci://ghcr.io/devsecninja/excalidraw@sha256:<digest> --owner DevSecNinja
+  ```
+
 ## Contents
 
 | File                                                         | Purpose                                                                                                              |
 | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| [`compose.yaml`](compose.yaml)                               | Minimal example for running the image                                                                                |
 | [`Dockerfile`](Dockerfile)                                   | Upstream's own build stage, unchanged apart from the registry prefix, on a `dhi.io/nginx` stable Alpine 3.23 runtime |
 | [`image/nginx.conf`](image/nginx.conf)                       | Port 8080, every writable path under `/tmp`                                                                          |
 | [`.github/workflows/build.yml`](.github/workflows/build.yml) | Build, scan and publish                                                                                              |
