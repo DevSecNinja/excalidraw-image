@@ -1,0 +1,15 @@
+---
+# Minimal example; see "Using the image" in README.md.
+services:
+  excalidraw:
+    image: ghcr.io/devsecninja/excalidraw:latest # or pin @sha256:<digest>
+    ports:
+      - "8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
