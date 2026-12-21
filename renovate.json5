@@ -33,7 +33,7 @@
       description: "Track the upstream Excalidraw commit built by this repository",
       managerFilePatterns: ["/^\\.github/workflows/build\\.yml$/"],
       matchStrings: [
-        "#[ \\t]*renovate:[ \\t]*datasource=(?<datasource>custom\\.excalidraw-release)[ \\t]+depName=(?<depName>\\S+)[ \\t]+versioning=(?<versioning>\\S+)[ \\t]*\\r?\\n[ \\t]*EXCALIDRAW_VERSION:[ \\t]*(?<currentValue>\\S+)[ \\t]*\\r?\\n[ \\t]*EXCALIDRAW_REF:[ \\t]*(?<currentDigest>[a-f0-9]{40})[ \\t]*(?:\\r?\\n|$)",
+        "#[ \\t]*renovate-upstream-pin:[ \\t]*datasource=(?<datasource>custom\\.excalidraw-release)[ \\t]+depName=(?<depName>\\S+)[ \\t]+versioning=(?<versioning>\\S+)[ \\t]*\\r?\\n[ \\t]*EXCALIDRAW_RELEASE:[ \\t]*(?<currentValue>\\S+)[ \\t]*\\r?\\n[ \\t]*EXCALIDRAW_REF:[ \\t]*(?<currentDigest>[a-f0-9]{40})[ \\t]*(?:\\r?\\n|$)",
       ],
       datasourceTemplate: "{{{datasource}}}",
       versioningTemplate: "{{{versioning}}}",

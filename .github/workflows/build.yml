@@ -38,9 +38,11 @@ env:
   # Upstream commit to build, from upstream's `release` branch. Renovate
   # proposes the newest release commit that is at least 14 days old (by
   # committer date) and the owner merges it (renovate.json5). The version is
-  # that commit's UTC committer time; keep the three lines together.
-  # renovate: datasource=custom.excalidraw-release depName=excalidraw-release versioning=loose
-  EXCALIDRAW_VERSION: 2026.1206.122351
+  # that commit's UTC committer time; keep the three lines together. The marker
+  # and key differ from the shared `# renovate:` / `*_VERSION:` pattern on purpose,
+  # so only the manager that updates both the release and the SHA matches.
+  # renovate-upstream-pin: datasource=custom.excalidraw-release depName=excalidraw-release versioning=loose
+  EXCALIDRAW_RELEASE: 2026.1206.122351
   EXCALIDRAW_REF: d9c9e1cedb295af1f2357394464c486fd66be23f
   IMAGE: ghcr.io/devsecninja/excalidraw
   PLATFORMS: linux/amd64,linux/arm64

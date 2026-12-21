@@ -46,7 +46,7 @@ gh attestation verify oci://ghcr.io/devsecninja/excalidraw@sha256:<digest> --own
 
 ## Updates and soak
 
-- **Upstream commit**: a Renovate custom datasource reads the commits on upstream's `release` branch with their committer dates. Renovate proposes the newest commit that is at least 14 days old, and the owner reviews and merges it. The version in `build.yml` is that commit's UTC committer time.
+- **Upstream commit**: a Renovate custom datasource reads the commits on upstream's `release` branch with their committer dates. Renovate proposes the newest commit that is at least 14 days old, and the owner reviews and merges it. `EXCALIDRAW_RELEASE` in `build.yml` is that commit's UTC committer time.
 - **`node:24`** (build stage): digest updates soak natively on Docker Hub.
 - **`dhi.io/nginx`**: the `pr-cooldown` check holds each update for 14 days. Renovate keeps it on the nginx stable line (even minors) and on Alpine 3.23. Move to a newer Alpine by hand once Trivy detects it.
 - **truenas-apps** pins the published digest. That digest PR is reviewed by hand without a second soak, because every input already soaked here.
