@@ -1,0 +1,4 @@
+[tools]
+actionlint = "1.7.12"
+trivy = "0.77.0"
+zizmor = "1.33.1"

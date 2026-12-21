@@ -1,0 +1,282 @@
+---
+# Builds Excalidraw from a reviewed upstream commit and publishes it to
+# ghcr.io/devsecninja/excalidraw.
+#
+# Trust boundary: the build job runs upstream code (pnpm install with build
+# scripts, vite build) and therefore holds no write token, no OIDC token and no
+# registry push credentials. It exports the image, with its SBOM and provenance
+# attestations, as an OCI archive. The publish job never executes upstream code:
+# it only copies that archive to GHCR by digest, attests it, and moves `latest`.
+name: Build image
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - Dockerfile
+      - image/**
+      - .mise.toml
+      - mise.lock
+      - .github/workflows/build.yml
+  pull_request:
+    paths:
+      - Dockerfile
+      - image/**
+      - .mise.toml
+      - mise.lock
+      - .github/workflows/build.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+env:
+  # Upstream commit to build, from upstream's `release` branch. Renovate moves
+  # it to the newest release commit in the weekly build-inputs PR, without a
+  # soak (renovate.json5); consumers soak the published digest. The version is
+  # that commit's UTC committer time; keep the three lines together. The marker
+  # and key differ from the shared `# renovate:` / `*_VERSION:` pattern on purpose,
+  # so only the manager that updates both the release and the SHA matches.
+  # renovate-upstream-pin: datasource=custom.excalidraw-release depName=excalidraw-release versioning=loose
+  EXCALIDRAW_RELEASE: 2026.1206.122351
+  EXCALIDRAW_REF: d9c9e1cedb295af1f2357394464c486fd66be23f
+  IMAGE: ghcr.io/devsecninja/excalidraw
+  PLATFORMS: linux/amd64,linux/arm64
+
+jobs:
+  build:
+    name: Build and scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify the pin is on upstream's release branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status="$(gh api "repos/excalidraw/excalidraw/compare/${EXCALIDRAW_REF}...release" --jq .status)"
+          case "${status}" in
+              identical | ahead) echo "${EXCALIDRAW_REF} is on release (${status})" ;;
+              *)
+                  echo "::error::${EXCALIDRAW_REF} is not an ancestor of excalidraw/excalidraw@release (${status})"
+                  exit 1
+                  ;;
+          esac
+
+      - name: Checkout upstream
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: excalidraw/excalidraw
+          ref: ${{ env.EXCALIDRAW_REF }}
+          path: upstream
+          persist-credentials: false
+
+      - name: Confirm the checked-out commit
+        run: test "$(git -C upstream rev-parse HEAD)" = "${EXCALIDRAW_REF}"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # dhi.io rejects anonymous pulls. BuildKit uses the credentials only to
+      # pull the base image; RUN steps cannot read them.
+      - name: Authenticate to dhi.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: upstream
+          file: Dockerfile
+          build-contexts: config=image
+          platforms: ${{ env.PLATFORMS }}
+          build-args: EXCALIDRAW_REVISION=${{ env.EXCALIDRAW_REF }}
+          provenance: mode=max
+          sbom: true
+          # GHCR links a multi-platform package to its repository through
+          # annotations on the image index.
+          annotations: |
+            index:org.opencontainers.image.source=https://github.com/DevSecNinja/excalidraw-image
+            index:org.opencontainers.image.description=Excalidraw built from upstream source on a Docker Hardened nginx runtime
+            index:org.opencontainers.image.licenses=MIT
+          outputs: type=oci,dest=${{ runner.temp }}/excalidraw.oci.tar
+
+      - name: Install Trivy
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          # Only Trivy, pinned in .mise.toml. No cache: this job builds the
+          # published artifact, so it must not restore anything another
+          # workflow run could have written.
+          install_args: trivy
+          cache: false
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.12.3
+
+      # Gate: any fixable HIGH or CRITICAL finding in either platform fails the
+      # run, so nothing is published and `latest` does not move. Each platform
+      # is re-exported from the build cache as a Docker archive, the format
+      # `trivy image --input` reads (it does not read OCI archives).
+      - name: Scan each platform
+        env:
+          SCAN_DIR: ${{ runner.temp }}/scan
+        run: |
+          mkdir -p "${SCAN_DIR}"
+          IFS=',' read -r -a platforms <<<"${PLATFORMS}"
+          rc=0
+          for platform in "${platforms[@]}"; do
+              arch="${platform#linux/}"
+              docker buildx build --quiet --platform "${platform}" \
+                  --build-context config=image -f Dockerfile \
+                  --build-arg "EXCALIDRAW_REVISION=${EXCALIDRAW_REF}" \
+                  --provenance=false --sbom=false \
+                  --output "type=docker,dest=${SCAN_DIR}/${arch}.tar" upstream
+              echo "::group::Trivy ${platform}"
+              trivy image --quiet --input "${SCAN_DIR}/${arch}.tar" \
+                  --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+                  --exit-code 1 --format table || rc=1
+              echo "::endgroup::"
+          done
+          exit "${rc}"
+
+      # The image holds the app only as bundled JavaScript, which no image scan
+      # can attribute to npm packages. Report the upstream lockfile instead.
+      # Report-only: remediation belongs upstream, and most entries are build
+      # tooling or the examples/ workspace rather than code in the bundle.
+      - name: Report upstream lockfile findings
+        env:
+          REPORT: ${{ runner.temp }}/lockfile.txt
+        run: |
+          trivy fs --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+              --format table --output "${REPORT}" upstream/pnpm-lock.yaml
+          {
+              echo "### Upstream pnpm-lock.yaml (report only)"
+              echo
+              echo '```text'
+              cat "${REPORT}"
+              echo '```'
+          } >>"${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload image archive
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: excalidraw-oci
+          path: ${{ runner.temp }}/excalidraw.oci.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Harden runner
+        uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
+
+      - name: Download image archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: excalidraw-oci
+          path: ${{ runner.temp }}
+
+      - name: Authenticate to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The tag combines the upstream commit with this repository's commit, so a
+      # base-image rebuild of the same upstream commit gets its own tag.
+      - name: Push by digest
+        id: push
+        env:
+          ARCHIVE: ${{ runner.temp }}/excalidraw.oci.tar
+        run: |
+          digest="$(tar -xOf "${ARCHIVE}" index.json | jq -r '.manifests[0].digest')"
+          tag="${EXCALIDRAW_REF:0:12}-${GITHUB_SHA:0:12}"
+          skopeo copy --all --preserve-digests \
+              "oci-archive:${ARCHIVE}" "docker://${IMAGE}:${tag}"
+          pushed="sha256:$(skopeo inspect --raw "docker://${IMAGE}:${tag}" | sha256sum | cut -d' ' -f1)"
+          if [[ "${pushed}" != "${digest}" ]]; then
+              echo "::error::Registry digest ${pushed} differs from the built index ${digest}"
+              exit 1
+          fi
+          echo "digest=${digest}" >>"${GITHUB_OUTPUT}"
+          echo "tag=${tag}" >>"${GITHUB_OUTPUT}"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      # Release tag YYYY.MM.DD (UTC) for consumers that soak by tag age, such as
+      # DevSecNinja/image-release-ledger, which records when each tag was first
+      # seen. An existing date tag never moves: a second build on the same day
+      # keeps only its sha tag and `latest`, and the summary says so.
+      - name: Add date tag
+        id: date
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          date_tag="$(date -u +%Y.%m.%d)"
+          if out="$(skopeo inspect --raw "docker://${IMAGE}:${date_tag}" 2>&1)"; then
+              echo "::warning::${IMAGE}:${date_tag} already exists; it is not moved. This build is ${IMAGE}@${DIGEST}."
+              echo "tag=" >>"${GITHUB_OUTPUT}"
+          elif grep -qi 'manifest unknown' <<<"${out}"; then
+              skopeo copy --all --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:${date_tag}"
+              echo "tag=${date_tag}" >>"${GITHUB_OUTPUT}"
+          else
+              # Any other error could hide an existing tag; never risk moving it.
+              echo "::error::Could not check ${IMAGE}:${date_tag}: ${out}"
+              exit 1
+          fi
+
+      - name: Move latest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: skopeo copy --all --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:latest"
+
+      - name: Summary
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAG: ${{ steps.push.outputs.tag }}
+          DATE_TAG: ${{ steps.date.outputs.tag }}
+        run: |-
+          {
+              echo "### Published"
+              echo
+              echo "- Upstream: https://github.com/excalidraw/excalidraw/commit/${EXCALIDRAW_REF}"
+              echo "- Image: \`${IMAGE}:${TAG}@${DIGEST}\` (also \`latest\`)"
+              if [[ -n "${DATE_TAG}" ]]; then
+                  echo "- Release tag: \`${IMAGE}:${DATE_TAG}@${DIGEST}\`"
+              else
+                  echo "- Release tag: none, today's date tag already existed and was not moved"
+              fi
+              echo "- Verify: \`gh attestation verify oci://${IMAGE}@${DIGEST} --owner DevSecNinja\`"
+          } >>"${GITHUB_STEP_SUMMARY}"

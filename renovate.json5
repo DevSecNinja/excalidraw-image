@@ -1,0 +1,108 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    ":dependencyDashboard",
+    ":semanticCommits",
+    "github>DevSecNinja/.github//.renovate/autoMerge.json5",
+    "github>DevSecNinja/.github//.renovate/base.json5",
+    "github>DevSecNinja/.github//.renovate/customManagers.json5",
+    "github>DevSecNinja/.github//.renovate/groups.json5",
+    "github>DevSecNinja/.github//.renovate/labels.json5",
+    "github>DevSecNinja/.github//.renovate/packageRules.json5",
+    "github>DevSecNinja/.github//.renovate/semanticCommits.json5",
+  ],
+  // `COPY --from=config` reads the named build context `config` (image/),
+  // which Renovate's dockerfile manager mistakes for a Docker Hub image.
+  ignoreDeps: ["config"],
+  // Commits on upstream's release branch, newest first. Each commit becomes a
+  // release whose version is its UTC committer time (YYYY.MMDD.HHMMSS, leading
+  // zeros dropped so it stays valid semver) and whose digest is the commit
+  // SHA, so Renovate can order commits and update the version and SHA together.
+  customDatasources: {
+    "excalidraw-release": {
+      defaultRegistryUrlTemplate: "https://api.github.com/repos/excalidraw/excalidraw/commits?sha=release&per_page=100",
+      transformTemplates: [
+        '{"releases": [$map($, function($c) { {"version": $substring($c.commit.committer.date, 0, 4) & "." & $string($number($substring($c.commit.committer.date, 5, 2) & $substring($c.commit.committer.date, 8, 2))) & "." & $string($number($substring($c.commit.committer.date, 11, 2) & $substring($c.commit.committer.date, 14, 2) & $substring($c.commit.committer.date, 17, 2))), "releaseTimestamp": $c.commit.committer.date, "digest": $c.sha} })]}',
+      ],
+    },
+  },
+  customManagers: [
+    {
+      customType: "regex",
+      description: "Track the upstream Excalidraw commit built by this repository",
+      managerFilePatterns: ["/^\\.github/workflows/build\\.yml$/"],
+      matchStrings: [
+        "#[ \\t]*renovate-upstream-pin:[ \\t]*datasource=(?<datasource>custom\\.excalidraw-release)[ \\t]+depName=(?<depName>\\S+)[ \\t]+versioning=(?<versioning>\\S+)[ \\t]*\\r?\\n[ \\t]*EXCALIDRAW_RELEASE:[ \\t]*(?<currentValue>\\S+)[ \\t]*\\r?\\n[ \\t]*EXCALIDRAW_REF:[ \\t]*(?<currentDigest>[a-f0-9]{40})[ \\t]*(?:\\r?\\n|$)",
+      ],
+      datasourceTemplate: "{{{datasource}}}",
+      versioningTemplate: "{{{versioning}}}",
+    },
+  ],
+  packageRules: [
+    {
+      // This repository does not soak: consumers soak the published digest
+      // (truenas-apps holds each new digest 14 days). Build inputs (the
+      // upstream commit, node:24, dhi.io/nginx) are taken without waiting,
+      // in one weekly PR so there is at most one rebuild a week. It merges on
+      // its own once the build and Trivy gate pass; the shared rules keep
+      // majors (such as a new year in the upstream version) on manual merge.
+      description: "Take build inputs without a soak, in one weekly PR that merges after the gate",
+      matchDatasources: ["docker", "custom.excalidraw-release"],
+      minimumReleaseAge: "0",
+      additionalBranchPrefix: "",
+      groupName: "build inputs",
+      groupSlug: "build-inputs",
+      schedule: ["* 0-7 * * 6"],
+      rebaseWhen: "auto",
+    },
+    {
+      // Same reason as in DevSecNinja/truenas-apps: DHI prunes superseded
+      // tags, and with rangeStrategy "pin" the image would silently drop off
+      // the dashboard once its pinned tag is gone (truenas-apps#634).
+      description: "Keep dhi.io images tracked after DHI prunes their pinned tag",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["dhi.io/**"],
+      rangeStrategy: "replace",
+    },
+    {
+      // nginx even minors are the stable line (upstream uses nginx:stable);
+      // odd minors are mainline. Docker versioning keeps the alpine3.23
+      // suffix; move to a newer Alpine by hand once Trivy detects its OS.
+      description: "Keep the runtime on the nginx stable line",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["dhi.io/nginx"],
+      allowedVersions: "/^1\\.\\d*[02468]\\.\\d+-alpine3\\.\\d+$/",
+    },
+    {
+      // Upstream pins the build stage to the floating `node:24` tag with a
+      // digest. Follow its patch releases by digest; a Node major is an
+      // upstream decision and arrives with an upstream Dockerfile change.
+      description: "Follow node:24 by digest and leave Node majors to upstream",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["docker.io/library/node"],
+      matchUpdateTypes: ["digest"],
+      enabled: true,
+    },
+    {
+      description: "Leave Node majors to upstream",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["docker.io/library/node"],
+      matchUpdateTypes: ["major"],
+      enabled: false,
+    },
+    {
+      // Last, so it applies to every update, including the shared rules for
+      // GitHub Actions and mise tools. This repository has no branch
+      // protection, so GitHub's native automerge and Renovate's direct branch
+      // merge would not wait for Build and scan. Renovate merges only PRs, and
+      // only once their checks are green; a PR without checks never merges on
+      // its own.
+      description: "Automerge only through PRs whose checks Renovate has seen pass",
+      matchPackageNames: ["*"],
+      platformAutomerge: false,
+      automergeType: "pr",
+    },
+  ],
+}
