@@ -181,6 +181,14 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # Push with `crane push` and tag with `crane tag`. Do not switch back to
+  # `skopeo copy --all --preserve-digests` for this build-then-push layout:
+  # with the workflow's GITHUB_TOKEN, GHCR rejected the image index PUT, and
+  # skopeo hid GHCR's response behind a manifest-list conversion error. The
+  # same push with a personal token worked, so local tests can't show it.
+  # See https://github.com/DevSecNinja/excalidraw-image/issues/8 and
+  # https://github.com/DevSecNinja/excalidraw-image/pull/9.
+  # Keep the publish-dry-run job below in sync with any change here.
   publish:
     name: Publish
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -317,10 +325,12 @@ jobs:
               echo "- Verify: \`gh attestation verify oci://${IMAGE}@${DIGEST} --owner DevSecNinja\`"
           } >>"${GITHUB_STEP_SUMMARY}"
 
-  # Pull requests: the Publish job's steps in the Publish job's environment
-  # (the image archive plus .mise.toml only), pushing to a throwaway local
-  # registry instead of GHCR. A gap in Publish's setup fails here before
-  # merge. The local registry is more lenient than GHCR, so this does not
+  # Pull requests: mirrors the Publish job exactly, in the same environment
+  # (the image archive plus .mise.toml only, no full checkout) and with the
+  # same crane commands, pushing to a throwaway local registry instead of
+  # GHCR. Keep it in sync with Publish: a change to one belongs in both, or a
+  # gap in Publish (such as the missing .mise.toml caught in #9) reaches main
+  # untested. The local registry is more lenient than GHCR, so this does not
   # prove GHCR accepts the push.
   publish-dry-run:
     name: Publish dry run
