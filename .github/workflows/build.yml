@@ -114,7 +114,7 @@ jobs:
           annotations: |
             index:org.opencontainers.image.source=https://github.com/DevSecNinja/excalidraw-image
             index:org.opencontainers.image.description=Excalidraw built from upstream source on a Docker Hardened nginx runtime
-            index:org.opencontainers.image.licenses=MIT
+            index:org.opencontainers.image.licenses=MIT AND Apache-2.0 AND BSD-2-Clause
           outputs: type=oci,dest=${{ runner.temp }}/excalidraw.oci.tar
 
       - name: Install Trivy
