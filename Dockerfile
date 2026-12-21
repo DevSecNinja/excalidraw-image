@@ -11,6 +11,11 @@
 # from the explicit registry prefix. It runs once on the build platform
 # because the output is static files, so arm64 costs no emulation.
 
+# Runtime base image, declared once for both the runtime FROM and its
+# base-image label. Renovate expands ARG values used in FROM and updates this
+# line, so the label can't go stale.
+ARG RUNTIME_IMAGE=dhi.io/nginx:1.30.9-alpine3.23@sha256:6b798b21e84386898f1996d90b133c9db5bb09b603ee4eb2d7119093e9bf953f
+
 FROM --platform=${BUILDPLATFORM} docker.io/library/node:24@sha256:8530f76a96d88820d288761f022e318970dda93d01536919fbc16076b7983e63 AS build
 
 WORKDIR /opt/node_app
@@ -37,7 +42,9 @@ RUN npm_config_target_arch=${TARGETARCH} pnpm build:app:docker
 # nginx:stable-alpine-slim). Runs as UID 65532 and has no package manager, but
 # ships busybox (sh, wget). alpine3.23, not 3.24: Trivy 0.77.0 detects no OS
 # in the 3.24 variant, so the scan gate would pass without checking anything.
-FROM dhi.io/nginx:1.30.9-alpine3.23@sha256:6b798b21e84386898f1996d90b133c9db5bb09b603ee4eb2d7119093e9bf953f
+FROM ${RUNTIME_IMAGE}
+
+ARG RUNTIME_IMAGE
 
 ARG EXCALIDRAW_REVISION=unknown
 
@@ -45,7 +52,7 @@ LABEL org.opencontainers.image.title="Excalidraw" \
       org.opencontainers.image.description="Excalidraw web app built from upstream source on a Docker Hardened nginx runtime" \
       org.opencontainers.image.source="https://github.com/DevSecNinja/excalidraw-image" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.base.name="dhi.io/nginx:1.30.9-alpine3.23" \
+      org.opencontainers.image.base.name="${RUNTIME_IMAGE}" \
       io.github.devsecninja.upstream.source="https://github.com/excalidraw/excalidraw" \
       io.github.devsecninja.upstream.revision="${EXCALIDRAW_REVISION}"
 

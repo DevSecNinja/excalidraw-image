@@ -13,6 +13,9 @@
     "github>DevSecNinja/.github//.renovate/packageRules.json5",
     "github>DevSecNinja/.github//.renovate/semanticCommits.json5",
   ],
+  // `COPY --from=config` reads the named build context `config` (image/),
+  // which Renovate's dockerfile manager mistakes for a Docker Hub image.
+  ignoreDeps: ["config"],
   // Commits on upstream's release branch, newest first. Each commit becomes a
   // release whose version is its UTC committer time (YYYY.MMDD.HHMMSS, leading
   // zeros dropped so it stays valid semver) and whose digest is the commit
