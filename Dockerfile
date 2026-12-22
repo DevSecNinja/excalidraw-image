@@ -53,10 +53,12 @@ FROM ${RUNTIME_IMAGE}
 ARG RUNTIME_IMAGE
 
 ARG EXCALIDRAW_REVISION=unknown
+ARG VERSION=dev
 
 LABEL org.opencontainers.image.title="Excalidraw" \
       org.opencontainers.image.description="Excalidraw web app built from upstream source on a Docker Hardened nginx runtime" \
       org.opencontainers.image.source="https://github.com/DevSecNinja/excalidraw-image" \
+      org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.licenses="MIT AND Apache-2.0 AND BSD-2-Clause" \
       org.opencontainers.image.base.name="${RUNTIME_IMAGE}" \
       io.github.devsecninja.upstream.source="https://github.com/excalidraw/excalidraw" \

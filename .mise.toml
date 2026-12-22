@@ -1,3 +1,5 @@
+# crane (aqua:google/go-containerregistry) and Trivy are used by
+# .github/workflows/build.yml.
 [tools]
 actionlint = "1.7.12"
 "aqua:google/go-containerregistry" = "0.22.1"

@@ -40,7 +40,7 @@ services:
 - **No volumes or environment variables.** Drawings live in the browser. `/tmp` is the only writable path.
 - **Health check built in** (`wget` on `http://127.0.0.1:8080/`), so `docker compose up --wait` works without a `healthcheck:` block.
 - **Platforms:** `linux/amd64` and `linux/arm64`.
-- **Not soaked.** New builds are published without waiting; apply your own soak before deploying (see [Updates (no soak)](#updates-no-soak)). Pin a `YYYY.MM.DD` release tag with its digest rather than `latest`.
+- **Not soaked.** New builds are published without waiting; apply your own soak before deploying (see [Updates (no soak)](#updates-no-soak)). Pin an `X.Y.Z` release tag with its digest rather than `latest`.
 - **Verify before pinning** a digest:
 
   ```sh
@@ -66,9 +66,12 @@ Alpine 3.23 was chosen over the Debian 13 variant (twice the size, 42 unfixed fi
 
 1. **Pin check.** `EXCALIDRAW_REF` must be on upstream's `release` branch, and the checkout must match it.
 2. **Build and scan.** This job runs upstream code and has only `contents: read`. It builds `linux/amd64` and `linux/arm64` with an SBOM and `mode=max` provenance into an OCI archive. Trivy fails the run on any fixable HIGH or CRITICAL finding in either platform. A report-only Trivy scan of upstream's `pnpm-lock.yaml` goes to the job summary, because image scans can't see npm packages inside the bundled JavaScript.
-3. **Publish** (`main` only). This job never runs upstream code. It pushes the archive by digest as `<upstream-sha12>-<repo-sha12>`, checks the registry digest and attests build provenance. It then adds the release tag `YYYY.MM.DD` (UTC) and moves `latest`. An existing date tag is never moved: a second build on the same day keeps only its sha tag and `latest`. Publishing uses `crane push`, not `skopeo copy --preserve-digests`: with the workflow token, GHCR rejected the image index and skopeo hid its error ([#8](https://github.com/DevSecNinja/excalidraw-image/issues/8), [#9](https://github.com/DevSecNinja/excalidraw-image/pull/9)).
+3. **Publish** (release tags only). This job never runs upstream code. It pushes the archive by digest as `<upstream-sha12>-<repo-sha12>`, a non-release tag that traces the image back to both commits, checks the registry digest and attests build provenance. It then adds the release tag `X.Y.Z` and moves `latest`, unless a newer release already holds it. A release tag never moves: a different digest for an existing version fails the run. Publishing uses `crane push`, not `skopeo copy --preserve-digests`: with the workflow token, GHCR rejected the image index and skopeo hid its error ([#8](https://github.com/DevSecNinja/excalidraw-image/issues/8), [#9](https://github.com/DevSecNinja/excalidraw-image/pull/9)).
+4. **GitHub Release** (release tags only). After the image is published and attested, it adds the image digest and the verify command to the draft release that Release Please created, and publishes it.
 
-Pull requests run steps 1 and 2, then a Publish dry run that runs step 3's setup and crane push, digest check and tag commands against a throwaway local registry; keep that shared part in sync with Publish. It skips GHCR login, attestation, push retries and the existing-date-tag path. Secrets are never available to pull requests from forks.
+Releases follow [semantic versioning](https://semver.org). Release Please (`release-please.yml`) opens a release pull request from the Conventional Commits on `main`; merging it creates a draft GitHub Release and its `vX.Y.Z` tag, which runs all four steps and publishes the image as `X.Y.Z`, without the `v`. Pushes to `main` that are not released publish nothing.
+
+Pull requests and pushes to `main` run steps 1 and 2. Pull requests then run a Publish dry run, with `0.0.0` as the release version, that runs step 3's setup and crane push, digest check and tag commands against a throwaway local registry; keep that shared part in sync with Publish. It skips GHCR login, attestation, push retries, the existing-release-tag path and the GitHub Release. Secrets are never available to pull requests from forks.
 
 Verify an image:
 
@@ -79,15 +82,14 @@ gh attestation verify oci://ghcr.io/devsecninja/excalidraw@sha256:<digest> --own
 ## Updates (no soak)
 
 > [!WARNING]
-> **This repository does not soak.** New upstream commits and base image updates are built without waiting. Apply your own soak before deploying. The `YYYY.MM.DD` release tags let you soak by tag age: DevSecNinja/truenas-apps uses [DevSecNinja/image-release-ledger](https://github.com/DevSecNinja/image-release-ledger), which records when each tag was first seen, and only takes a tag once it is 14 days old.
+> **This repository does not soak.** New upstream commits and base image updates are built without waiting. Apply your own soak before deploying. The `X.Y.Z` release tags let you soak by tag age: DevSecNinja/truenas-apps uses [DevSecNinja/image-release-ledger](https://github.com/DevSecNinja/image-release-ledger), which records when each tag was first seen, and only takes a tag once it is 14 days old.
 
-Renovate collects every build input in one weekly `build inputs` PR (Saturday morning, Europe/Amsterdam), so there is at most one rebuild a week. The PR merges on its own once the build and Trivy gate pass:
+Renovate checks the build inputs weekly (Saturday morning, Europe/Amsterdam), in two PRs that merge on their own once the build and Trivy gate pass. Their commit types decide the next release:
 
-- **Upstream commit**: a custom datasource reads upstream's `release` commits and proposes the newest one. `EXCALIDRAW_RELEASE` in `build.yml` is that commit's UTC committer time, and `EXCALIDRAW_REF` its SHA.
-- **`node:24`**: digest updates.
-- **`dhi.io/nginx`**: stays on the nginx stable line (even minors) and Alpine 3.23. Move Alpine by hand once Trivy detects the newer one.
+- **`excalidraw release`** (`feat(deps)`, a minor release): a custom datasource reads upstream's `release` commits and proposes the newest one. `EXCALIDRAW_RELEASE` in `build.yml` is that commit's UTC committer time, and `EXCALIDRAW_REF` its SHA.
+- **`build inputs`** (`fix(deps)`, a patch release): digest updates for `node:24`, and `dhi.io/nginx`, which stays on the nginx stable line (even minors) and Alpine 3.23. Move Alpine by hand once Trivy detects the newer one.
 
-Major updates, such as a new year in the upstream version, still need a manual merge.
+Our own fixes are `fix` commits and patch releases too. Merged updates publish nothing until the owner merges the next Release Please PR. Major updates, such as a new year in the upstream version, still need a manual merge.
 
 ## Setup
 
@@ -97,6 +99,8 @@ The repository is public, so GHCR storage and Actions minutes are free. The buil
 gh secret set DOCKERHUB_USERNAME -R DevSecNinja/excalidraw-image
 gh secret set DOCKERHUB_TOKEN -R DevSecNinja/excalidraw-image
 ```
+
+Release Please runs as the DevSecNinja Automation GitHub App, which needs the `AUTOMATION_APP_ID` variable and the `AUTOMATION_APP_PRIVATE_KEY` secret in the `production` environment. Provision them as described in DevSecNinja/.github's [release-please onboarding](https://github.com/DevSecNinja/.github/blob/main/docs/release-please-onboarding.md#2-provision-the-credentials).
 
 ## Local build
 
