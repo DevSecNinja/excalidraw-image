@@ -49,14 +49,14 @@ services:
 
 ## Contents
 
-| File                                                         | Purpose                                                                                                              |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| [`compose.yaml`](compose.yaml)                               | Minimal example for running the image                                                                                |
-| [`Dockerfile`](Dockerfile)                                   | Upstream's own build stage, unchanged apart from the registry prefix, on a `dhi.io/nginx` stable Alpine 3.23 runtime |
-| [`image/nginx.conf`](image/nginx.conf)                       | Port 8080, every writable path under `/tmp`                                                                          |
-| [`.github/workflows/build.yml`](.github/workflows/build.yml) | Build, scan and publish                                                                                              |
-| [`renovate.json5`](renovate.json5)                           | Upstream commit tracking and update rules                                                                            |
-| [`.mise.toml`](.mise.toml)                                   | Trivy version                                                                                                        |
+| File                                                         | Purpose                                                                                                                                           |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`compose.yaml`](compose.yaml)                               | Minimal example for running the image                                                                                                             |
+| [`Dockerfile`](Dockerfile)                                   | Upstream's own build stage, unchanged apart from the registry prefix and dropping the source maps, on a `dhi.io/nginx` stable Alpine 3.23 runtime |
+| [`image/nginx.conf`](image/nginx.conf)                       | Port 8080, every writable path under `/tmp`                                                                                                       |
+| [`.github/workflows/build.yml`](.github/workflows/build.yml) | Build, scan and publish                                                                                                                           |
+| [`renovate.json5`](renovate.json5)                           | Upstream commit tracking and update rules                                                                                                         |
+| [`.mise.toml`](.mise.toml)                                   | Trivy version                                                                                                                                     |
 
 The image runs as UID 65532 on port 8080 with no package manager. It needs no capabilities and works with `read_only: true` plus a `/tmp` tmpfs. The runtime ships busybox, and the health check is upstream's `wget` probe on `http://127.0.0.1:8080/`. The app uses upstream's `.env.production` unchanged, so it behaves like upstream's image: live collaboration, share links and libraries use excalidraw.com services.
 
