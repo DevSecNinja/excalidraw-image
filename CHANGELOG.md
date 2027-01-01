@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/DevSecNinja/excalidraw-image/compare/v1.0.0...v1.0.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **ci:** pin Gitleaks for Secret scan ([#20](https://github.com/DevSecNinja/excalidraw-image/issues/20)) ([9911dd9](https://github.com/DevSecNinja/excalidraw-image/commit/9911dd91a36deba89846e77bc83380d49e4b8493))
+
 ## 1.0.0 (2026-12-22)
 
 
